@@ -830,7 +830,7 @@ function render(){
  sorted.map(p=>{
    const roundCells=roundsToShow.map(r=>{const h=p.history.find(x=>x.round===r);return `<td>${esc(h?.team||"—")}</td>`;}).join("");
    const currentPick=state.currentPicks?.[p.name]||"—";
-   const cur=isAdmin||isLocked()||p.name===me?currentPick:"—";
+   const cur=isLocked()||(!isAdmin&&p.name===me)?currentPick:"—";
    return `<tr><td><strong>${esc(p.name)} ${flagFor(p.name)}</strong></td>${statusCell(p,cur)}${roundCells}<td>${esc(cur)}${cur!=="—"&&p.alive?liveBadge(cur):""}</td></tr>`;
  }).join("")+"</tbody></table></div>";
 
@@ -888,7 +888,7 @@ function renderAdmin(){
    $("newGameArea").innerHTML=`<div class="notice" style="margin-bottom:15px"><strong>${esc(state.winner)}</strong> won the game (round ${state.round}). Start the next game to reinstate everyone, set a new pot and open the next round.<br><button type="button" id="startNewGameBtn" style="margin-top:8px">Start next game</button></div>`;
    $("startNewGameBtn").addEventListener("click",startNextGameFlow);
  } else $("newGameArea").innerHTML="";
- $("adminResults").innerHTML=active.map(p=>`<div class="pick-row"><div><strong>${esc(p.name)} ${flagFor(p.name)}</strong><br><span class="small muted">${esc(state.currentPicks?.[p.name]||"NO PICK")}${(state.autoAssigned?.round===state.round&&state.autoAssigned.players.includes(p.name))?" (auto-assigned)":""}</span><br><button type="button" class="secondary set-pick-btn" data-setpick="${esc(p.name)}" style="min-height:32px;padding:4px 10px;font-size:12px;margin-top:4px;width:auto">${state.currentPicks?.[p.name]?"Change pick":"Set pick"}</button></div><select data-player="${esc(p.name)}"><option value="win">Win — survive</option><option value="draw">Draw — eliminate</option><option value="loss">Loss — eliminate</option></select></div>`).join("")||"<div class='notice'>No active players.</div>";
+ $("adminResults").innerHTML=active.map(p=>`<div class="pick-row"><div><strong>${esc(p.name)} ${flagFor(p.name)}</strong><br><span class="small muted">${isLocked()?esc(state.currentPicks?.[p.name]||"NO PICK")+((state.autoAssigned?.round===state.round&&state.autoAssigned.players.includes(p.name))?" (auto-assigned)":""):"<i>Hidden until the clock ends</i>"}</span><br><button type="button" class="secondary set-pick-btn" data-setpick="${esc(p.name)}" style="min-height:32px;padding:4px 10px;font-size:12px;margin-top:4px;width:auto">${state.currentPicks?.[p.name]?"Change pick":"Set pick"}</button></div><select data-player="${esc(p.name)}"><option value="win">Win — survive</option><option value="draw">Draw — eliminate</option><option value="loss">Loss — eliminate</option></select></div>`).join("")||"<div class='notice'>No active players.</div>";
  $("autoResults").onclick=async()=>{
    const msg=$("autoResultsMsg");msg.textContent="Checking final scores…";
    try{
