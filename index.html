@@ -702,7 +702,12 @@ async function fetchFinalScores(){
  const datas=await Promise.all(days.map(d=>fetch(`${base}?dates=${d}&limit=200`,{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null)));
  const norm=n=>String(n||"").toLowerCase().replace(/^afc /,"").replace(/ fc$/,"").replace(/&/g,"and").replace(/\s+/g," ").trim();
  const byTeam={};
- for(const data of datas) for(const ev of (data?.events||[])){
+ // A game week is one game per club. The 7-day window can also contain a club's
+ // NEXT game (or last week's), so use only games from the lock time onwards, in
+ // kickoff order, and keep each club's first one.
+ const lockMs=state.lock?.iso?new Date(state.lock.iso).getTime():0;
+ const allEvents=datas.flatMap(d=>d?.events||[]).filter(ev=>{const t=new Date(ev.date).getTime();return !lockMs||isNaN(t)||t>=lockMs-3600000}).sort((a,b)=>new Date(a.date)-new Date(b.date));
+ for(const ev of allEvents){
    const comp=ev.competitions?.[0];const cs=comp?.competitors||[];
    if(cs.length!==2) continue;
    const done=!!(ev.status?.type?.completed||comp?.status?.type?.completed);
@@ -712,6 +717,7 @@ async function fetchFinalScores(){
      if(done&&!isNaN(sc[i])&&!isNaN(sc[o])) r=sc[i]>sc[o]?"win":sc[i]===sc[o]?"draw":"loss";
      const st=ev.status?.type?.state||comp?.status?.type?.state||(done?"post":"pre");
      let lr=null;if((st==="in"||st==="post")&&!isNaN(sc[i])&&!isNaN(sc[o])) lr=sc[i]>sc[o]?"win":sc[i]===sc[o]?"draw":"loss";
+     if(byTeam[norm(c.team?.displayName)]) return;
      byTeam[norm(c.team?.displayName)]={done,result:r,score:done?`${sc[0]}-${sc[1]}`:"",vs:norm(cs[o].team?.displayName),state:st,live:lr,own:sc[i],opp:sc[o],clock:ev.status?.displayClock||comp?.status?.displayClock||""};
    });
  }
