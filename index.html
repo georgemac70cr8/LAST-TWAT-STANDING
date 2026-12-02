@@ -718,7 +718,7 @@ async function fetchFinalScores(){
      const st=ev.status?.type?.state||comp?.status?.type?.state||(done?"post":"pre");
      let lr=null;if((st==="in"||st==="post")&&!isNaN(sc[i])&&!isNaN(sc[o])) lr=sc[i]>sc[o]?"win":sc[i]===sc[o]?"draw":"loss";
      if(byTeam[norm(c.team?.displayName)]) return;
-     byTeam[norm(c.team?.displayName)]={done,result:r,score:done?`${sc[0]}-${sc[1]}`:"",vs:norm(cs[o].team?.displayName),state:st,live:lr,own:sc[i],opp:sc[o],clock:ev.status?.displayClock||comp?.status?.displayClock||""};
+     byTeam[norm(c.team?.displayName)]={done,result:r,score:done?`${sc[0]}-${sc[1]}`:"",vs:norm(cs[o].team?.displayName),state:st,live:lr,own:sc[i],opp:sc[o],clock:ev.status?.displayClock||comp?.status?.displayClock||"",ht:(()=>{const t=ev.status?.type||comp?.status?.type||{};return t.name==="STATUS_HALFTIME"||/half.?time/i.test(t.description||"")||t.shortDetail==="HT"})()};
    });
  }
  return {byTeam,norm};
@@ -742,7 +742,7 @@ function liveBadge(team){
  if(!h.live) return "";
  const sc=`${h.own}–${h.opp}`;
  if(h.state==="post") return `<br><span class="live live-${h.live}">${h.live==="win"?"WON":h.live==="draw"?"DREW":"LOST"} ${sc}</span>`;
- return `<br><span class="live live-${h.live}">${h.live==="win"?"WINNING":h.live==="draw"?"DRAWING":"LOSING"} ${sc}${h.clock?" · "+esc(h.clock):""}</span>`;
+ return `<br><span class="live live-${h.live}">${h.live==="win"?"WINNING":h.live==="draw"?"DRAWING":"LOSING"} ${sc}${h.ht?" · HT":(h.clock?" · "+esc(h.clock):"")}</span>`;
 }
 async function refreshLive(){
  if(LIVE_BUSY||isAdmin||!state||state.winner||!isLocked()) return;
