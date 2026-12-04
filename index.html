@@ -48,6 +48,7 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0a1214">
 <meta name="apple-mobile-web-app-title" content="Last Twat">
+<style>.sg-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:8px 0 4px}.sg{width:auto;min-width:100%;border-collapse:separate;border-spacing:4px}.sg th,.sg td{border:0;padding:0}.sg-n{position:sticky;left:0;z-index:1;background:#142120;text-align:left;padding:0 8px 0 2px!important;white-space:nowrap;font-size:13px;min-width:104px}.sg-out{color:#7f8b85}.sg-h{text-align:center;font-size:11px;color:#9caea4;letter-spacing:.04em;min-width:54px;padding-bottom:4px!important;text-transform:none}.sg-in{color:#f5f7f2;font-weight:700;font-size:12px;margin-top:2px}.sg-bar{height:5px;border-radius:3px;background:#c8f56a;margin:4px auto 0}.sg-c{text-align:center}.sg-t{display:flex;align-items:center;justify-content:center;height:32px;border-radius:7px;font-weight:800;font-size:12px;letter-spacing:.03em}.sg-a{background:rgba(200,245,106,.15);color:#c8f56a}.sg-x{background:rgba(255,140,134,.15);color:#ff8c86}.sg-e{display:block;height:1px;background:rgba(213,239,220,.11);margin:0 6px}.sg-key{display:flex;gap:16px;font-size:12px;color:#9caea4;margin:6px 2px 2px}.sg-key i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px}</style>
 </head>
 <body>
 <div class="wrap">
@@ -1035,7 +1036,25 @@ function renderHistory(){
  // A round ends when a game week leaves 0 survivors (rollover) or 1 (a winner).
  const segs=[];let cur=[];
  for(const h of hist){cur.push(h);if(survivors(h).length<=1){segs.push(cur);cur=[]}}
- const gwBlock=h=>`<div style="margin:12px 0 4px;color:#9caea4;font-weight:700">Game Week ${h.round}</div><table><tbody>${[...h.results].sort((a,b)=>String(a.player).localeCompare(String(b.player),undefined,{sensitivity:"base"})).map(x=>`<tr><td>${esc(x.player)} ${flagFor(x.player)}</td><td>${esc(x.team)}</td><td><span style="color:${x.result==="win"?"#c8f56a":"#ff8c86"};font-weight:800">${x.result.toUpperCase()}</span></td></tr>`).join("")}</tbody></table>`;
+ const ABBR={"AFC Bournemouth":"BOU","Arsenal":"ARS","Aston Villa":"AVL","Brentford":"BRE","Brighton & Hove Albion":"BHA","Chelsea":"CHE","Coventry City":"COV","Crystal Palace":"CRY","Everton":"EVE","Fulham":"FUL","Hull City":"HUL","Ipswich Town":"IPS","Leeds United":"LEE","Liverpool":"LIV","Manchester City":"MCI","Manchester United":"MUN","Newcastle United":"NEW","Nottingham Forest":"NFO","Sunderland":"SUN","Tottenham Hotspur":"TOT"};
+ const ab=t=>ABBR[t]||String(t||"").slice(0,3).toUpperCase();
+ // Survival grid: one row per player, one column per game week. Green = alive, red = eliminated.
+ const gridBlock=seg=>{
+   if(!seg.length) return "";
+   const names=[];seg.forEach(h=>h.results.forEach(x=>{if(!names.includes(x.player))names.push(x.player)}));
+   const pick=(n,h)=>h.results.find(x=>x.player===n);
+   const wins=n=>seg.filter(h=>pick(n,h)?.result==="win").length;
+   const reached=n=>seg.filter(h=>pick(n,h)).length;
+   names.sort((a,b)=>reached(b)-reached(a)||wins(b)-wins(a)||String(a).localeCompare(String(b),undefined,{sensitivity:"base"}));
+   const top=seg[0].results.length||1;
+   const th=seg.map(h=>{const n=h.results.length;return `<th class="sg-h">GW${h.round}<div class="sg-in">${n} in</div><div class="sg-bar" style="width:${Math.max(8,Math.round(n/top*100))}%"></div></th>`}).join("");
+   const rows=names.map(n=>{
+     const out=seg.some(h=>pick(n,h)&&pick(n,h).result!=="win");
+     const cells=seg.map(h=>{const x=pick(n,h);if(!x)return `<td class="sg-c"><span class="sg-e"></span></td>`;const ok=x.result==="win";return `<td class="sg-c"><span class="sg-t ${ok?"sg-a":"sg-x"}" title="${esc(x.team)} · ${esc(String(x.result).toUpperCase())}">${esc(ab(x.team))}</span></td>`}).join("");
+     return `<tr><td class="sg-n${out?" sg-out":""}">${esc(n)} ${flagFor(n)}</td>${cells}</tr>`;
+   }).join("");
+   return `<div class="sg-wrap"><table class="sg"><thead><tr><th class="sg-n"></th>${th}</tr></thead><tbody>${rows}</tbody></table></div><div class="sg-key"><span><i class="sg-a"></i>Alive</span><span><i class="sg-x"></i>Eliminated</span></div>`;
+ };
  const head=(tag,col,title,sub,attrs)=>`<div ${attrs||""} style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:12px 14px;border:1px solid ${col};border-radius:12px;margin:14px 0 4px${attrs?";cursor:pointer":""}"><div><div style="font-weight:800;font-size:16px">${title}</div><div class="small muted">${sub}</div></div><span style="color:${col};font-weight:800;font-size:11px;letter-spacing:.06em;border:1px solid ${col};border-radius:20px;padding:3px 9px;white-space:nowrap">${tag}</span></div>`;
  let html="";
  // Current round: game weeks played since the last round ended, plus the one being played now.
@@ -1043,14 +1062,14 @@ function renderHistory(){
  const locked=!state.winner&&isLocked();
  const curTitle=first<state.round?`Game Weeks ${first} – ${state.round}`:`Game Week ${state.round}`;
  const curSub=state.winner?"Round finished":`In progress · Game Week ${state.round} ${locked?"under way":"not started"}`;
- html+=head("CURRENT ROUND","#c8f56a",curTitle,curSub)+(cur.length?cur.map(gwBlock).join(""):`<div class="small muted" style="margin:6px 4px">No completed game weeks in this round yet.</div>`);
+ html+=head("CURRENT ROUND","#c8f56a",curTitle,curSub)+(cur.length?gridBlock(cur):`<div class="small muted" style="margin:6px 4px">No completed game weeks in this round yet.</div>`);
  // Finished rounds, newest first, collapsed by default.
  for(let k=segs.length-1;k>=0;k--){
    const seg=segs[k],n=k+1,open=!!OPEN_ROUNDS[n];
    const a=seg[0].round,b=seg[seg.length-1].round;
    const sv=survivors(seg[seg.length-1]);
    const end=sv.length===1?`Won by ${esc(sv[0])} in Game Week ${b}`:`All eliminated in Game Week ${b}, rollover`;
-   html+=head("ROUND "+n,"#9caea4",`Round ${n} · ${a===b?"Game Week "+a:"Game Weeks "+a+" – "+b}  ${open?"▴":"▾"}`,end+(open?"":" · tap to open"),`data-round-toggle="${n}" role="button" tabindex="0"`)+(open?seg.map(gwBlock).join(""):"");
+   html+=head("ROUND "+n,"#9caea4",`Round ${n} · ${a===b?"Game Week "+a:"Game Weeks "+a+" – "+b}  ${open?"▴":"▾"}`,end+(open?"":" · tap to open"),`data-round-toggle="${n}" role="button" tabindex="0"`)+(open?gridBlock(seg):"");
  }
  const body=$("historyBody");
  body.innerHTML=html;
