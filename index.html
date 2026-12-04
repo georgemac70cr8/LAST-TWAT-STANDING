@@ -1027,9 +1027,38 @@ function renderLockCountdown(){
    countdownTimer=setInterval(()=>paint(true),1000);
  }
 }
+let OPEN_ROUNDS={};
 function renderHistory(){
- if(!state.history.length){$("historyBody").textContent="No completed game weeks yet.";return}
- $("historyBody").innerHTML=state.history.map(r=>`<div style="margin:10px 0"><strong>Game Week ${r.round}</strong><table><tbody>${[...r.results].sort((a,b)=>String(a.player).localeCompare(String(b.player),undefined,{sensitivity:"base"})).map(x=>`<tr><td>${esc(x.player)} ${flagFor(x.player)}</td><td>${esc(x.team)}</td><td><span style="color:${x.result==="win"?"#c8f56a":"#ff8c86"};font-weight:800">${x.result.toUpperCase()}</span></td></tr>`).join("")}</tbody></table></div>`).join("");
+ const hist=[...(state.history||[])].sort((a,b)=>a.round-b.round);
+ if(!hist.length){$("historyBody").textContent="No completed game weeks yet.";return}
+ const survivors=h=>h.results.filter(x=>x.result==="win").map(x=>x.player);
+ // A round ends when a game week leaves 0 survivors (rollover) or 1 (a winner).
+ const segs=[];let cur=[];
+ for(const h of hist){cur.push(h);if(survivors(h).length<=1){segs.push(cur);cur=[]}}
+ const gwBlock=h=>`<div style="margin:12px 0 4px;color:#9caea4;font-weight:700">Game Week ${h.round}</div><table><tbody>${[...h.results].sort((a,b)=>String(a.player).localeCompare(String(b.player),undefined,{sensitivity:"base"})).map(x=>`<tr><td>${esc(x.player)} ${flagFor(x.player)}</td><td>${esc(x.team)}</td><td><span style="color:${x.result==="win"?"#c8f56a":"#ff8c86"};font-weight:800">${x.result.toUpperCase()}</span></td></tr>`).join("")}</tbody></table>`;
+ const head=(tag,col,title,sub,attrs)=>`<div ${attrs||""} style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:12px 14px;border:1px solid ${col};border-radius:12px;margin:14px 0 4px${attrs?";cursor:pointer":""}"><div><div style="font-weight:800;font-size:16px">${title}</div><div class="small muted">${sub}</div></div><span style="color:${col};font-weight:800;font-size:11px;letter-spacing:.06em;border:1px solid ${col};border-radius:20px;padding:3px 9px;white-space:nowrap">${tag}</span></div>`;
+ let html="";
+ // Current round: game weeks played since the last round ended, plus the one being played now.
+ const first=cur.length?cur[0].round:state.round;
+ const locked=!state.winner&&isLocked();
+ const curTitle=first<state.round?`Game Weeks ${first} – ${state.round}`:`Game Week ${state.round}`;
+ const curSub=state.winner?"Round finished":`In progress · Game Week ${state.round} ${locked?"under way":"not started"}`;
+ html+=head("CURRENT ROUND","#c8f56a",curTitle,curSub)+(cur.length?cur.map(gwBlock).join(""):`<div class="small muted" style="margin:6px 4px">No completed game weeks in this round yet.</div>`);
+ // Finished rounds, newest first, collapsed by default.
+ for(let k=segs.length-1;k>=0;k--){
+   const seg=segs[k],n=k+1,open=!!OPEN_ROUNDS[n];
+   const a=seg[0].round,b=seg[seg.length-1].round;
+   const sv=survivors(seg[seg.length-1]);
+   const end=sv.length===1?`Won by ${esc(sv[0])} in Game Week ${b}`:`All eliminated in Game Week ${b}, rollover`;
+   html+=head("ROUND "+n,"#9caea4",`Round ${n} · ${a===b?"Game Week "+a:"Game Weeks "+a+" – "+b}  ${open?"▴":"▾"}`,end+(open?"":" · tap to open"),`data-round-toggle="${n}" role="button" tabindex="0"`)+(open?seg.map(gwBlock).join(""):"");
+ }
+ const body=$("historyBody");
+ body.innerHTML=html;
+ body.querySelectorAll("[data-round-toggle]").forEach(el=>{
+   const go=()=>{const n=el.dataset.roundToggle;OPEN_ROUNDS[n]=!OPEN_ROUNDS[n];renderHistory()};
+   el.addEventListener("click",go);
+   el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go()}});
+ });
 }
 $("savePick").addEventListener("click",async()=>{
  const team=$("team")?.value;if(!team){$("pickMsg").textContent="Select a team first.";return}
