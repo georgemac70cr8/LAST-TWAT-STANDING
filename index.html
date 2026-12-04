@@ -323,7 +323,10 @@ async function refineKickoffWithEspn(earliest){
     let best=earliest;
     for(const data of results) for(const ev of (data?.events||[])){
       const t=ev?.date?new Date(ev.date):null;
-      if(t&&!isNaN(t)&&t<best) best=t;
+      // Ignore games already played/started: they belong to the previous match week
+      // (e.g. a Thursday game that closes out the midweek round).
+      const st=ev?.status?.type?.state;
+      if(t&&!isNaN(t)&&t.getTime()>Date.now()&&st!=="post"&&st!=="in"&&t<best) best=t;
     }
     return best;
   }catch{return earliest}
