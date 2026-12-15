@@ -42,6 +42,20 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 #playerChoices.all-picked .player-button.picked{background:#1f6f43;border-color:#1f6f43;color:#fff}
 .live{display:inline-block;margin-top:3px;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.04em;white-space:nowrap}.live-win{background:rgba(200,245,106,.18);color:#c8f56a}.live-draw{background:rgba(255,196,77,.18);color:#ffc44d}.live-loss{background:rgba(255,99,99,.18);color:#ff7b7b}.live-pre{background:rgba(255,255,255,.08);color:#9fb0aa}
 .risk{color:#ffc44d;font-weight:800}
+
+/* Premier League table: always fits the screen width, no sideways scroll */
+.league-wrap{width:100%;overflow:hidden}
+.league-wrap table{width:100%;table-layout:fixed}
+.league-wrap col.c-pos{width:30px}.league-wrap col.c-n{width:34px}.league-wrap col.c-pts{width:40px}
+.league-wrap th:not(:nth-child(2)),.league-wrap td:not(:nth-child(2)){text-align:center}
+.league-wrap .lg-team{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.league-wrap .tn-short{display:none}
+@media(max-width:560px){
+ .league-wrap th,.league-wrap td{padding:7px 2px;font-size:12.5px;white-space:nowrap}
+ .league-wrap th{font-size:9.5px;letter-spacing:.03em}
+ .league-wrap col.c-pos{width:22px}.league-wrap col.c-n{width:24px}.league-wrap col.c-pts{width:30px}
+ .league-wrap .tn-full{display:none}.league-wrap .tn-short{display:inline}
+}
 </style>
 <link rel="icon" type="image/png" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -978,10 +992,10 @@ async function loadLeagueTable(){
    const entries=data?.children?.[0]?.standings?.entries||[];
    if(!entries.length) throw new Error("empty");
    const stat=(e,n)=>{const x=(e.stats||[]).find(y=>y.name===n);return x?Number(x.value):0};
-   const rows=entries.map(e=>({team:e.team?.displayName||"?",rank:stat(e,"rank"),p:stat(e,"gamesPlayed"),w:stat(e,"wins"),d:stat(e,"ties"),l:stat(e,"losses"),pts:stat(e,"points")}))
+   const rows=entries.map(e=>({team:e.team?.displayName||"?",short:e.team?.shortDisplayName||e.team?.displayName||"?",rank:stat(e,"rank"),p:stat(e,"gamesPlayed"),w:stat(e,"wins"),d:stat(e,"ties"),l:stat(e,"losses"),pts:stat(e,"points")}))
      .sort((a,b)=>(a.rank||99)-(b.rank||99)||b.pts-a.pts);
-   el.innerHTML='<div class="table-wrap"><table><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>Pts</th></tr></thead><tbody>'+
-     rows.map((t,i)=>`<tr><td>${i+1}</td><td>${esc(t.team)}</td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td><strong>${t.pts}</strong></td></tr>`).join("")+"</tbody></table></div>";
+   el.innerHTML='<div class="league-wrap"><table><colgroup><col class="c-pos"><col class="c-team"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-pts"></colgroup><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>Pts</th></tr></thead><tbody>'+
+     rows.map((t,i)=>`<tr><td>${i+1}</td><td class="lg-team"><span class="tn-full">${esc(t.team)}</span><span class="tn-short">${esc(t.short)}</span></td><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td><strong>${t.pts}</strong></td></tr>`).join("")+"</tbody></table></div>";
    el.dataset.ok="1";leagueLoadedAt=Date.now();
  }catch(e){el.textContent="Could not load the league table right now.";el.dataset.ok="0"}
 }
