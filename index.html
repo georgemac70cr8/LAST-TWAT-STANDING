@@ -124,6 +124,7 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <button type="button" id="setRoundBtn" class="secondary" style="margin-bottom:15px">Set Game Week number</button>
 <button type="button" id="setPotBtn" class="secondary" style="margin-bottom:15px">Set pot amount</button>
 <button type="button" id="removePlayerBtn" class="secondary" style="margin-bottom:15px">Add or remove a player</button>
+<button type="button" id="resetPinBtn" class="secondary" style="margin-bottom:15px">Reset a player's PIN</button>
 
 <div class="card" style="margin:0 0 15px;padding:16px">
 <h2 style="font-size:18px;margin-bottom:8px">Game Week lock</h2>
@@ -201,6 +202,8 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <li>If it draws or loses, you&rsquo;re eliminated.</li>
 <li>You can&rsquo;t pick the same team more than once per round.</li>
 <li>Picks must be submitted before the stated deadline.</li>
+<li>Once you have saved your pick for the current game week, you can see it at any time. You can change it as often as you like before the deadline.</li>
+<li>Picks stay hidden from other players until the deadline. Once the deadline is reached, picks are final and every player can see everyone else&rsquo;s pick for that game week.</li>
 <li>If you miss the deadline, you&rsquo;ll be assigned a default pick, namely the first team available to you alphabetically (AFC Bournemouth, Arsenal, Aston Villa, etc...).</li>
 <li>ONLY the last remaining player wins. There is NO splitting the prize pool between players. A person either wins the round or is eliminated during the round or is entered back in during a rollover.</li>
 <li>If everyone remaining loses in the same game week, all are eliminated and the round is reset for a rollover.</li>
@@ -228,7 +231,6 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 const TEAMS=["AFC Bournemouth","Arsenal","Aston Villa","Brentford","Brighton & Hove Albion","Chelsea","Coventry City","Crystal Palace","Everton","Fulham","Hull City","Ipswich Town","Leeds United","Liverpool","Manchester City","Manchester United","Newcastle United","Nottingham Forest","Sunderland","Tottenham Hotspur"];
 const SUPABASE_URL="https://dyhmelgjcmjkerqtvaaa.supabase.co";
 const SUPABASE_ANON_KEY="sb_publishable_kqd-AN1O6Th0BpsFS_n2dw_OMkU5p9O";
-const TABLE="game_state_lms";
 const SEASON="2026-27";
 let state=null, me=null, isAdmin=false, countdownTimer=null;
 
@@ -472,244 +474,21 @@ function countdownParts(ms){
   const s=Math.floor(ms/1000);
   return {d:Math.floor(s/86400),h:Math.floor((s%86400)/3600),m:Math.floor((s%3600)/60),s:s%60};
 }
-function isLocked(){return state?.lock?.iso && Date.now()>=new Date(state.lock.iso).getTime()}
-async function api(method="GET",body=null){
- const headers={apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+SUPABASE_ANON_KEY,"Content-Type":"application/json"};
- if(method==="GET"){
-   const r=await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?id=eq.1&select=data`,{headers,cache:"no-store"});
-   const text=await r.text(); let j; try{j=text?JSON.parse(text):null}catch{throw new Error("Supabase returned a non-JSON response: "+text.slice(0,120));}
-   if(!r.ok) throw new Error(j?.message||j?.hint||j?.error_description||"Could not load game state.");
-   const row = Array.isArray(j) ? j[0] : j;
-   const game = row && row.data ? row.data : row;
-   if(!game || !Array.isArray(game.players)) throw new Error("Supabase returned an invalid game state. Expected a game_state row containing a players array.");
-   if(typeof game.pot!=="number") game.pot=180;
-   game.players.forEach(p=>{const f=p.country?countryToFlag(p.country):"";if(f)PLAYER_COUNTRY[String(p.name).toLowerCase()]=f});
-   return game;
- }
- let state=await api("GET");
- if(!state || !Array.isArray(state.players)) throw new Error("Invalid game state returned from Supabase.");
- if(body.action==="setPin"){
-   const p=state.players.find(x=>x.name.toLowerCase()===String(body.player).toLowerCase());
-   if(!p) throw new Error("Player is not registered.");
-   if(p.pin) throw new Error("PIN already set for this player.");
-   if(!/^\d{4}$/.test(String(body.pin))) throw new Error("PIN must be exactly 4 digits.");
-   p.pin=String(body.pin);
- } else if(body.action==="pick"){
-   if(state.lock?.iso && Date.now()>=new Date(state.lock.iso).getTime()) throw new Error("Picks are locked for this game week — the first game has kicked off.");
-   const p=state.players.find(x=>x.name.toLowerCase()===String(body.player).toLowerCase());
-   if(!p||!p.alive) throw new Error("Player is not active.");
-   if(!TEAMS.includes(body.team)) throw new Error("Invalid Premier League team.");
-   const resetAt=typeof state.teamsResetAtRound==="number"?state.teamsResetAtRound:0;
-   if(p.history.some(h=>h.round>resetAt&&h.team===body.team)) throw new Error("You have already used that team.");
-   state.currentPicks=state.currentPicks||{}; state.currentPicks[p.name]=body.team;
- } else if(body.action==="adminSetPick"){
-   // Admin override for entering a pick on a player's behalf — e.g. someone
-   // told the admin their team before the lock but never saved it in the app.
-   // Skips only the round-lock check; still requires an active player, a real
-   // Premier League team, and respects the no-reusing-teams rule.
-   const p=state.players.find(x=>x.name.toLowerCase()===String(body.player).toLowerCase());
-   if(!p||!p.alive) throw new Error("Player is not active.");
-   if(!TEAMS.includes(body.team)) throw new Error("Invalid Premier League team.");
-   const resetAt=typeof state.teamsResetAtRound==="number"?state.teamsResetAtRound:0;
-   if(p.history.some(h=>h.round>resetAt&&h.team===body.team)) throw new Error(`${p.name} has already used ${body.team}.`);
-   state.currentPicks=state.currentPicks||{}; state.currentPicks[p.name]=body.team;
-   if(state.autoAssigned&&state.autoAssigned.round===state.round) state.autoAssigned.players=state.autoAssigned.players.filter(n=>n!==p.name);
- } else if(body.action==="autoAssignDefaults"){
-   // Once the round has locked, any alive player who never picked is given the
-   // first team (alphabetically) they haven't already used. Safe to run many
-   // times: it only fills in missing picks, and only after the lock passes.
-   if(state.winner) throw new Error("The game is finished.");
-   if(!state.lock?.iso||Date.now()<new Date(state.lock.iso).getTime()) throw new Error("The round hasn't locked yet.");
-   const resetAt=typeof state.teamsResetAtRound==="number"?state.teamsResetAtRound:0;
-   state.currentPicks=state.currentPicks||{};
-   const assigned=(state.autoAssigned&&state.autoAssigned.round===state.round)?state.autoAssigned.players:[];
-   state.players.filter(p=>p.alive&&!state.currentPicks[p.name]).forEach(p=>{
-     const used=p.history.filter(h=>h.round>resetAt).map(h=>h.team);
-     const team=[...TEAMS].sort((a,b)=>a.localeCompare(b)).find(t=>!used.includes(t));
-     if(team){state.currentPicks[p.name]=team;assigned.push(p.name)}
-   });
-   state.autoAssigned={round:state.round,players:assigned};
- } else if(body.action==="setLock"){
-   state.lock={matchday:body.matchday,iso:body.iso,source:body.source};
- } else if(body.action==="startNewGame"){
-   // Murph-style finish: a single survivor ended the game (state.winner set,
-   // round not advanced). This starts a fresh game: everyone alive again,
-   // new pot, team-reuse lifted, next round number, no lock yet.
-   if(!state.winner) throw new Error("There's no finished game to start over from.");
-   const pot=Number(body.pot);
-   if(!Number.isFinite(pot)||pot<0) throw new Error("Enter a valid pot amount for the new game.");
-   const finishedRound=state.round;
-   state.players.forEach(p=>p.alive=true);
-   delete state.winner;
-   state.pot=pot;
-   state.teamsResetAtRound=finishedRound;
-   const nr=Number(body.round);
-   state.round=Number.isInteger(nr)&&nr>finishedRound&&nr<=38?nr:finishedRound+1;
-   state.currentPicks={};
-   state.lock=null;
-   delete state.lastResolveSnapshot;
- } else if(body.action==="setRound"){
-   // Admin correction: the app's round number should match the real Premier League match week.
-   const r=Number(body.round);
-   const lastDone=state.history.length?Math.max(...state.history.map(h=>h.round)):0;
-   if(!Number.isInteger(r)||r<1||r>38) throw new Error("Enter a round number between 1 and 38.");
-   if(r<=lastDone) throw new Error(`Round ${lastDone} is already in the history, so the round must be higher than that.`);
-   if(Object.keys(state.currentPicks||{}).length) throw new Error("Picks have already been made for the current round. Clear them before changing the round number.");
-   state.round=r;
- } else if(body.action==="clearLock"){
-   state.lock=null;
- } else if(body.action==="resetTeams"){
-   // Manual admin override: lift the team-reuse restriction immediately,
-   // for correcting a past win/wipeout that was saved before the
-   // automatic reset existed, or any other one-off correction needed.
-   state.teamsResetAtRound=state.round;
- } else if(body.action==="setPot"){
-   // Manual admin override: set the pot to a specific amount directly —
-   // for adding extra players mid-season, correcting a mistake, etc.
-   // Everywhere the pot is displayed reads from this same state.pot value,
-   // so it stays consistent across the app the moment this is saved.
-   const amount=Number(body.amount);
-   if(!Number.isFinite(amount)||amount<0) throw new Error("Enter a valid pot amount.");
-   state.pot=amount;
- } else if(body.action==="addPlayer"){
-   // Adds a new player to the game, alive and with a clean pick history, so
-   // they appear in Standings, on the login screen, and in the admin results
-   // list straight away. They set their own PIN the first time they log in.
-   if(state.winner) throw new Error("The game has finished, so a player can't be added.");
-   const name=String(body.player||"").trim().toUpperCase();
-   if(!name) throw new Error("Enter a name for the new player.");
-   if(name.length>20) throw new Error("Names can be at most 20 characters.");
-   if(state.players.some(p=>p.name.toLowerCase()===name.toLowerCase())) throw new Error(`${name} is already in the game.`);
-   const country=String(body.country||"").trim().slice(0,30);
-   state.players.push(country?{name,alive:true,history:[],country}:{name,alive:true,history:[]});
- } else if(body.action==="removePlayer"){
-   // Removes a player from the game entirely — for someone dropping out.
-   // They disappear from Standings, admin's pick-entry list, and future
-   // resolves; their existing round history stays in the shared round
-   // history/results log for the record, it just no longer follows them
-   // individually since they're gone from state.players.
-   const target=String(body.player||"").toLowerCase();
-   const before=state.players.length;
-   state.players=state.players.filter(p=>p.name.toLowerCase()!==target);
-   if(state.players.length===before) throw new Error("Player not found.");
-   if(state.currentPicks) delete state.currentPicks[body.player];
- } else if(body.action==="refreshLastAnnouncement"){
-   // Rebuilds the "results ready to share" WhatsApp text for the most
-   // recently completed round using the current wording rules, for rounds
-   // that were resolved before a wording fix went live (that saved text
-   // doesn't regenerate itself — the share button just reopens it as-is).
-   const last=state.history?.[state.history.length-1];
-   if(!last) throw new Error("No completed rounds to refresh.");
-   const roundActive=last.results.map(x=>x.player).sort();
-   const eliminated=last.results.filter(x=>x.result!=="win").map(x=>x.player).sort();
-   const wasWipeout=eliminated.length>0&&eliminated.length===last.results.length;
-   const survivors=roundActive.filter(n=>!eliminated.includes(n));
-   let resultsText=`Game Week ${last.round} results:\n\n`;
-   resultsText+=eliminated.length?`ELIMINATED:\n${eliminated.map(n=>"🔴 "+n).join("\n")}\n\n`:"No eliminations this game week!\n\n";
-   if(survivors.length===1&&!wasWipeout) resultsText+=`🏆 ${survivors[0]} wins £${state.pot}!`;
-   else if(wasWipeout) resultsText+=`Everyone was eliminated — no single winner. All players reinstated, first prize is boosted to £${state.pot}.\n\nALIVE:\n${state.players.map(p=>p.name).sort().join("\n")}`;
-   else resultsText+=`STILL ALIVE:\n${survivors.map(n=>"🟢 "+n).join("\n")}`;
-   resultsText+=`\n\nhttps://lasttwatstanding.vercel.app/`;
-   state.lastResultsAnnouncement={round:last.round,text:resultsText};
- } else if(body.action==="resolve"){
-   const active=state.players.filter(p=>p.alive);
-   if(active.some(p=>!state.currentPicks?.[p.name])) throw new Error("Every active player must make a selection.");
-   const results=active.map(p=>({player:p.name,team:state.currentPicks[p.name],result:body.results?.[p.name]}));
-   if(results.some(x=>!["win","draw","loss"].includes(x.result))) throw new Error("Every active player needs a valid result.");
-   const resolvedRound=state.round;
-   // Snapshot everything this resolve is about to change, so a mistaken or
-   // premature resolve can be fully undone with one click. Only ever holds
-   // the most recent resolve — taking a new one below overwrites it, so
-   // undo only ever reaches back one step.
-   state.lastResolveSnapshot={round:resolvedRound,data:JSON.parse(JSON.stringify({
-     players:state.players,round:state.round,winner:state.winner||null,pot:state.pot,
-     teamsResetAtRound:state.teamsResetAtRound||null,currentPicks:state.currentPicks,
-     lock:state.lock,history:state.history,lastResultsAnnouncement:state.lastResultsAnnouncement||null
-   }))};
-   results.forEach(x=>{const p=state.players.find(p=>p.name===x.player);p.history.push({round:state.round,team:x.team,result:x.result});if(x.result!=="win")p.alive=false;});
-   state.history.push({round:state.round,results}); state.currentPicks={}; state.lock=null;
-   let wipedOut=false;
-   const alive=state.players.filter(p=>p.alive);
-   if(alive.length===1){
-     // A single winner — team-selection history stays visible for the
-     // record, but the reuse restriction lifts going forward.
-     state.winner=alive[0].name;
-     state.teamsResetAtRound=resolvedRound;
-   } else if(!alive.length){
-     // Full wipeout, no single winner — the round still counts in history
-     // (above), but everyone is reinstated, the pot rolls over plus a
-     // top-up the admin enters at resolve time, and the team-reuse
-     // restriction lifts going forward (past picks still show in the
-     // tables, they just no longer block re-picking that team).
-     const topUp=Number(body.topUp);
-     if(!Number.isFinite(topUp)||topUp<0) throw new Error("Enter a valid pot top-up amount to save this round.");
-     state.players.forEach(p=>p.alive=true);
-     state.pot=(typeof state.pot==="number"?state.pot:180)+topUp;
-     state.teamsResetAtRound=resolvedRound;
-     state.round++;
-     wipedOut=true;
-   } else {
-     state.round++;
-   }
-   const eliminated=results.filter(x=>x.result!=="win").map(x=>x.player).sort();
-   const stillAlive=state.players.filter(p=>p.alive).map(p=>p.name).sort();
-   let resultsText=`Game Week ${resolvedRound} results:\n\n`;
-   resultsText+=eliminated.length?`ELIMINATED:\n${eliminated.map(n=>"🔴 "+n).join("\n")}\n\n`:"No eliminations this game week!\n\n";
-   if(state.winner) resultsText+=`🏆 ${state.winner} wins £${state.pot}!`;
-   else if(wipedOut) resultsText+=`Everyone was eliminated — no single winner. All players reinstated, first prize is boosted to £${state.pot}.\n\nALIVE:\n${stillAlive.join("\n")}`;
-   else resultsText+=`STILL ALIVE:\n${stillAlive.map(n=>"🟢 "+n).join("\n")}`;
-   resultsText+=`\n\nhttps://lasttwatstanding.vercel.app/`;
-   state.lastResultsAnnouncement={round:resolvedRound,text:resultsText};
- } else if(body.action==="undoLastResolve"){
-   const snap=state.lastResolveSnapshot;
-   if(!snap) throw new Error("There's no recent resolve to undo.");
-   state.players=snap.data.players;
-   state.round=snap.data.round;
-   state.winner=snap.data.winner;
-   state.pot=snap.data.pot;
-   state.teamsResetAtRound=snap.data.teamsResetAtRound;
-   state.currentPicks=snap.data.currentPicks;
-   state.lock=snap.data.lock;
-   state.history=snap.data.history;
-   state.lastResultsAnnouncement=snap.data.lastResultsAnnouncement;
-   delete state.lastResolveSnapshot;
- } else if(body.action==="reopenRound"){
-   // Partial correction for a round resolved before every game had actually
-   // been played: reopens the named players back to a pending pick (their
-   // real pick is restored, their elimination from this round is undone,
-   // and the round number goes back to being active) while leaving every
-   // other player's already-correct, already-played result untouched.
-   const last=state.history[state.history.length-1];
-   if(!last) throw new Error("No completed round to fix.");
-   const reopenNames=(body.players||[]).map(n=>String(n).trim().toLowerCase());
-   if(!reopenNames.length) throw new Error("Select at least one player to reopen.");
-   const validNames=last.results.map(x=>x.player.toLowerCase());
-   const bad=reopenNames.filter(n=>!validNames.includes(n));
-   if(bad.length) throw new Error(`These players aren't part of round ${last.round}: ${bad.join(", ")}`);
-   const keptResults=[];
-   state.currentPicks=state.currentPicks||{};
-   last.results.forEach(x=>{
-     if(reopenNames.includes(x.player.toLowerCase())){
-       const p=state.players.find(p=>p.name===x.player);
-       if(p){
-         const idx=p.history.findIndex(h=>h.round===last.round);
-         if(idx!==-1) p.history.splice(idx,1);
-         p.alive=true;
-       }
-       state.currentPicks[x.player]=x.team;
-     } else {
-       keptResults.push(x);
-     }
-   });
-   last.results=keptResults;
-   state.round=last.round;
-   if(!keptResults.length) state.history.pop();
-   state.lock=null;
- } else throw new Error("Unknown action.");
- const r=await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?id=eq.1`,{method:"PATCH",headers:{...headers,Prefer:"return=representation"},body:JSON.stringify({data:state})});
- const text=await r.text(); let j; try{j=text?JSON.parse(text):null}catch{throw new Error("Supabase returned a non-JSON response: "+text.slice(0,120));}
- if(!r.ok) throw new Error(j?.message||j?.hint||j?.error_description||"Could not save game state.");
- return state;
+function isLocked(){return state?.lock?.iso && nowMs()>=new Date(state.lock.iso).getTime()}
+// Everything goes through the lts-game function, which checks the PIN or admin
+// code and only sends back what this person may see. "cred" is kept in memory only.
+let cred=null, clockSkew=0;
+function nowMs(){return Date.now()+clockSkew}
+async function api(method="GET",body=null,auth=cred){
+ let r;
+ try{
+   r=await fetch(`${SUPABASE_URL}/functions/v1/lts-game`,{method:"POST",cache:"no-store",headers:{apikey:SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify({...(method==="GET"?{action:"state"}:body),auth:auth||undefined})});
+ }catch{throw new Error("Could not reach the game server. Check your connection and try again.")}
+ let j=null; try{j=await r.json()}catch{/* handled below */}
+ if(!r.ok||!j||!Array.isArray(j.players)) throw new Error(j?.error||"The game server had a problem. Please try again.");
+ clockSkew=j.serverNow-Date.now();
+ j.players.forEach(p=>{const f=p.country?countryToFlag(p.country):"";if(f)PLAYER_COUNTRY[String(p.name).toLowerCase()]=f});
+ return j;
 }
 async function fetchFinalScores(){
  const base="https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard";
@@ -782,35 +561,33 @@ function gwMarkers(t){let mode=null;return String(t||"").split("\n").map(l=>{
 function gwWording(t){return gwMarkers(String(t||"").replace(/^Round (\d+) /,"Game Week $1 ").replace(/No eliminations this round!/g,"No eliminations this game week!"))}
 async function renderLogin(){
  try{
-   const loginState=await api("GET");
+   const loginState=await api("GET",null,null);
    $("potLabel").textContent="£"+(typeof loginState.pot==="number"?loginState.pot:180)+" First Prize";
    const aliveNames=loginState.players.filter(p=>p.alive).map(p=>p.name);
-   $("playerChoices").classList.toggle("all-picked",aliveNames.length>0&&aliveNames.every(n=>loginState.currentPicks&&loginState.currentPicks[n]));
+   $("playerChoices").classList.toggle("all-picked",aliveNames.length>0&&aliveNames.every(n=>loginState.picked.includes(n)));
    $("playerChoices").innerHTML=[...loginState.players].sort((a,b)=>a.name.localeCompare(b.name)).map(player=>{
      const n=player.name;
      const eliminated=!player.alive;
-     return `<button type="button" class="player-button${eliminated?" eliminated-player":""}${(!eliminated&&loginState.currentPicks&&loginState.currentPicks[n])?" picked":""}" data-name="${esc(n)}"><span>${esc(n)} ${flagFor(n)}${eliminated?" · ELIMINATED":""}</span></button>`;
+     return `<button type="button" class="player-button${eliminated?" eliminated-player":""}${(!eliminated&&loginState.picked.includes(n))?" picked":""}" data-name="${esc(n)}"><span>${esc(n)} ${flagFor(n)}${eliminated?" · ELIMINATED":""}</span></button>`;
    }).join("")+`<button type="button" id="adminButton" class="secondary" style="margin-top:12px">Administrator</button>`;
  }catch(e){$("loginMsg").textContent=e.message;return}
  document.querySelectorAll("[data-name]").forEach(b=>b.addEventListener("click",()=>handlePlayerLogin(b.dataset.name)));
  $("adminButton").addEventListener("click",async()=>{
-   const code=await customPrompt("Enter administrator code",{password:true,validate:c=>c==="NINE180"?null:"Incorrect administrator code."});
+   const code=await customPrompt("Enter administrator code",{password:true,validate:async c=>{const a={admin:c.trim()};try{state=await api("GET",null,a);cred=a;return null}catch(e){return e.message}}});
    if(code!==null) enterAs("ADMIN",true);
  });
 }
 async function handlePlayerLogin(name){
  try{
-   const s=await api("GET");
+   const s=await api("GET",null,null);
    const p=s.players.find(x=>x.name.toLowerCase()===name.toLowerCase());
    if(!p){$("loginMsg").textContent="That player is not registered.";return}
-   if(!p.pin){
-     const pin=await customPrompt(`${p.name} set your 4-digit PIN. You'll need it to log in and pick from now on — don't share it with anyone else.`,{password:true,maxLength:4,validate:v=>/^\d{4}$/.test(v)?null:"PIN must be exactly 4 digits."});
+   if(!p.hasPin){
+     const pin=await customPrompt(`${p.name} set your 4-digit PIN. You'll need it to log in and pick from now on — don't share it with anyone else.`,{password:true,maxLength:4,validate:async v=>{if(!/^\d{4}$/.test(v)) return "PIN must be exactly 4 digits.";const a={player:p.name,pin:v};try{state=await api("POST",{action:"setPin"},a);cred=a;return null}catch(e){return e.message}}});
      if(pin===null) return;
-     state=await api("POST",{action:"setPin",player:p.name,pin});
    } else {
-     const pin=await customPrompt(`${p.name} ENTER YOUR PIN.`,{password:true,maxLength:4,validate:v=>v===p.pin?null:"Incorrect PIN."});
+     const pin=await customPrompt(`${p.name} ENTER YOUR PIN.`,{password:true,maxLength:4,validate:async v=>{const a={player:p.name,pin:v};try{state=await api("GET",null,a);cred=a;return null}catch(e){return e.message}}});
      if(pin===null) return;
-     state=s;
    }
    $("loginMsg").textContent="";
    enterAs(p.name,false);
@@ -818,24 +595,17 @@ async function handlePlayerLogin(name){
 }
 async function enterAs(name,admin){
  try{
-   if(admin){state=await api("GET");isAdmin=true;me="ADMIN"}
+   if(admin){isAdmin=true;me="ADMIN"}
    else{me=name;isAdmin=false}
+   $("pickMsg").textContent="";
    $("login").classList.add("hidden");$("app").classList.remove("hidden");
    $("adminView").classList.toggle("hidden",!isAdmin);
    $("playerView").classList.toggle("hidden",isAdmin);
    render();
  }catch(e){$("loginMsg").textContent=e.message}
 }
-let autoAssignTried=null;
-async function maybeAutoAssign(){
- if(!state||state.winner||!state.lock?.iso||Date.now()<new Date(state.lock.iso).getTime()) return;
- if(!state.players.some(p=>p.alive&&!state.currentPicks?.[p.name])) return;
- const key=state.round+"|"+state.lock.iso;
- if(autoAssignTried===key) return;
- autoAssignTried=key;
- try{state=await api("POST",{action:"autoAssignDefaults"});render()}catch(e){/* will retry on next page load */}
-}
 function render(){
+ if(!state) return;
  state.players.forEach(p=>{const f=p.country?countryToFlag(p.country):"";if(f)PLAYER_COUNTRY[String(p.name).toLowerCase()]=f});
  $("round").textContent=state.round;
  $("alive").textContent=state.players.filter(p=>p.alive).length;
@@ -862,25 +632,25 @@ function render(){
  const p=state.players.find(x=>x.name.toLowerCase()===String(me).toLowerCase());
  if(p){
    $("playerHeading").textContent=`Game Week ${state.round} selection`;
-   $("savePick").textContent=`Save Game Week ${state.round} Selection`;
+   $("savePick").textContent=`${state.currentPicks?.[p.name]?"Change":"Save"} Game Week ${state.round} Selection`;
    $("myStatus").innerHTML=`<p><strong>${esc(p.name)} ${flagFor(p.name)}</strong> · <span class="${p.alive?"alive":"out"}">${p.alive?"ALIVE":"ELIMINATED"}</span></p>`;
    if(!p.alive){$("pickArea").innerHTML="<div class='notice'>You are eliminated from the game.</div>";$("savePick").classList.add("hidden");}
    else if(state.winner){$("pickArea").innerHTML=`<div class='winner'>🏆 ${esc(state.winner)} ${flagFor(state.winner)} wins £${state.pot}</div>`;$("savePick").classList.add("hidden");}
    else if(isLocked()){
-     $("pickArea").innerHTML="<div class='notice'>Picks are locked for this game week — the first game has kicked off.</div>";
+     const mine=state.currentPicks?.[p.name];
+     $("pickArea").innerHTML=`${mine?`<div class="notice" style="margin-bottom:10px">Your Game Week ${state.round} pick: <strong>${esc(mine)}</strong></div>`:""}<div class='notice'>Picks are locked for this game week. Everyone's picks are shown at the top of the page.</div>`;
      $("savePick").classList.add("hidden");
    }
    else{
      const resetAt=typeof state.teamsResetAtRound==="number"?state.teamsResetAtRound:0;
      const used=p.history.filter(h=>h.round>resetAt).map(h=>h.team);
      const existing=state.currentPicks?.[p.name]||"";
-     $("pickArea").innerHTML=`<label for="team" class="small muted">Teams you have already used are removed.<br><strong>SELECTIONS STAY HIDDEN FROM OTHER PLAYERS UNTIL THE GAME WEEK LOCKS</strong></label><select id="team" style="width:100%;margin-top:6px"><option value="">Select team</option>${TEAMS.filter(t=>!used.includes(t)).map(t=>`<option value="${esc(t)}" ${t===existing?"selected":""}>${esc(t)}</option>`).join("")}</select>`;
+     $("pickArea").innerHTML=`${existing?`<div class="notice" style="margin-bottom:12px">Your current pick: <strong style="color:#c8f56a">${esc(existing)}</strong><br><span class="small">You can change it any time before the deadline.</span></div>`:""}<label for="team" class="small muted">Teams you have already used are removed.<br><strong>SELECTIONS STAY HIDDEN FROM OTHER PLAYERS UNTIL THE GAME WEEK LOCKS</strong></label><select id="team" style="width:100%;margin-top:6px"><option value="">Select team</option>${TEAMS.filter(t=>!used.includes(t)).map(t=>`<option value="${esc(t)}" ${t===existing?"selected":""}>${esc(t)}</option>`).join("")}</select>`;
      $("savePick").classList.remove("hidden");
    }
  }
  if(isAdmin) renderAdmin();
  renderHistory();
- maybeAutoAssign();
 }
 async function startNextGameFlow(){
      const suggested=state.players.length*20;
@@ -912,9 +682,11 @@ function renderAdmin(){
    $("newGameArea").innerHTML=`<div class="notice" style="margin-bottom:15px"><strong>${esc(state.winner)}</strong> won the game (round ${state.round}). Start the next game to reinstate everyone, set a new pot and open the next round.<br><button type="button" id="startNewGameBtn" style="margin-top:8px">Start next game</button></div>`;
    $("startNewGameBtn").addEventListener("click",startNextGameFlow);
  } else $("newGameArea").innerHTML="";
- $("adminResults").innerHTML=active.map(p=>`<div class="pick-row"><div><strong>${esc(p.name)} ${flagFor(p.name)}</strong><br><span class="small muted">${isLocked()?esc(state.currentPicks?.[p.name]||"NO PICK")+((state.autoAssigned?.round===state.round&&state.autoAssigned.players.includes(p.name))?" (auto-assigned)":""):"<i>Hidden until the clock ends</i>"}</span><br><button type="button" class="secondary set-pick-btn" data-setpick="${esc(p.name)}" style="min-height:32px;padding:4px 10px;font-size:12px;margin-top:4px;width:auto">${state.currentPicks?.[p.name]?"Change pick":"Set pick"}</button></div><select data-player="${esc(p.name)}"><option value="win">Win — survive</option><option value="draw">Draw — eliminate</option><option value="loss">Loss — eliminate</option></select></div>`).join("")||"<div class='notice'>No active players.</div>";
+ $("adminResults").innerHTML=active.map(p=>`<div class="pick-row"><div><strong>${esc(p.name)} ${flagFor(p.name)}</strong><br><span class="small muted">${isLocked()?esc(state.currentPicks?.[p.name]||"NO PICK")+((state.autoAssigned?.round===state.round&&state.autoAssigned.players.includes(p.name))?" (auto-assigned)":""):"<i>Hidden until the clock ends</i>"}</span><br><button type="button" class="secondary set-pick-btn" data-setpick="${esc(p.name)}" style="min-height:32px;padding:4px 10px;font-size:12px;margin-top:4px;width:auto">${state.picked.includes(p.name)?"Change pick":"Set pick"}</button></div><select data-player="${esc(p.name)}"><option value="win">Win — survive</option><option value="draw">Draw — eliminate</option><option value="loss">Loss — eliminate</option></select></div>`).join("")||"<div class='notice'>No active players.</div>";
  $("autoResults").onclick=async()=>{
-   const msg=$("autoResultsMsg");msg.textContent="Checking final scores…";
+   const msg=$("autoResultsMsg");
+   if(!isLocked()&&!Object.keys(state.currentPicks||{}).length){msg.textContent="Picks are hidden until the game week locks. Set the Game Week lock first.";return}
+   msg.textContent="Checking final scores…";
    try{
      const {byTeam,norm}=await fetchFinalScores();
      let filled=0;const waiting=[];
@@ -949,7 +721,7 @@ function renderAdmin(){
  if(!$("lockMatchday").value) $("lockMatchday").value=state.round;
  if(state.lock?.iso){
    const when=new Date(state.lock.iso);
-   const lockedAlready=Date.now()>=when.getTime();
+   const lockedAlready=nowMs()>=when.getTime();
    $("lockStatus").innerHTML=`Game Week ${state.round} locks ${lockedAlready?"<strong class='warning'>(already locked)</strong>":"at"} ${when.toLocaleString(undefined,{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})} <span class="small muted">(match week ${esc(state.lock.matchday)}, set ${state.lock.source==="auto"?"automatically from fixtures":"manually"})</span>`;
  } else {
    $("lockStatus").textContent="No lock time set for this game week yet.";
@@ -1024,12 +796,12 @@ function renderLockCountdown(){
  function pad(n){return String(n).padStart(2,"0")}
  function tile(num,label){return `<div class="countdown-tile"><div class="countdown-num">${pad(num)}</div><div class="countdown-label">${label}</div></div>`}
  function paint(rerenderOnExpiry){
-   const p=countdownParts(target-Date.now());
+   const p=countdownParts(target-nowMs());
    if(!p){
      clearInterval(countdownTimer);
      if(rerenderOnExpiry){
        // Clock just hit zero: pull the latest picks (incl. any default picks) then redraw.
-       api("GET").then(st=>{state=st}).catch(()=>{}).then(()=>render());
+       setTimeout(()=>api("GET").then(st=>{state=st}).catch(()=>{}).then(()=>render()),1200);
      } else {
        el.innerHTML=lockedPicksCard();
      }
@@ -1095,7 +867,7 @@ function renderHistory(){
 }
 $("savePick").addEventListener("click",async()=>{
  const team=$("team")?.value;if(!team){$("pickMsg").textContent="Select a team first.";return}
- try{state=await api("POST",{action:"pick",player:me,team});window.location.reload()}catch(e){$("pickMsg").textContent=e.message}
+ try{state=await api("POST",{action:"pick",team});render();$("pickMsg").textContent=`Saved. Your Game Week ${state.round} pick is ${team}.`}catch(e){$("pickMsg").textContent=e.message}
 });
 $("autoLock").addEventListener("click",async()=>{
  const matchday=parseInt($("lockMatchday").value,10);
@@ -1188,6 +960,13 @@ $("removePlayerBtn").addEventListener("click",async()=>{
    try{state=await api("POST",{action:"addPlayer",player:newName,country});$("adminMsg").textContent=`${newName} added to the game. Their pick for round ${state.round} can be set with the "Set pick" button below.`;render()}catch(e){$("adminMsg").textContent=e.message}
  }
 });
+$("resetPinBtn").addEventListener("click",async()=>{
+ const find=v=>state.players.find(p=>p.name.toLowerCase()===v.trim().toLowerCase());
+ const entered=await customPrompt(`Whose PIN should be reset? They choose a new one the next time they tap their name, so tell them to do it straight away. Players: ${state.players.map(p=>p.name).join(", ")}.`,{validate:v=>find(v)?null:"That isn't a current player."});
+ if(entered===null) return;
+ const name=find(entered).name;
+ try{state=await api("POST",{action:"resetPin",player:name});$("adminMsg").textContent=`${name}'s PIN is reset. They set a new one at their next login.`;render()}catch(e){$("adminMsg").textContent=e.message}
+});
 $("shareStandingsBtn").addEventListener("click",()=>{
  const alive=state.players.filter(p=>p.alive).map(p=>p.name).sort();
  const eliminated=state.players.filter(p=>!p.alive).map(p=>p.name).sort();
@@ -1214,7 +993,7 @@ $("resolve").addEventListener("click",async()=>{
  }catch(e){$("adminMsg").textContent=e.message}
 });
 $("homeButton").addEventListener("click",()=>{
- me=null;isAdmin=false;
+ me=null;isAdmin=false;cred=null;state=null;clearInterval(countdownTimer);
  $("app").classList.add("hidden");$("login").classList.remove("hidden");
  $("loginMsg").textContent="";renderLogin();window.scrollTo({top:0,behavior:"smooth"});
 });
