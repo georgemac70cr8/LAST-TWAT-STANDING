@@ -74,6 +74,7 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <div class="muted">£20 entry · <span id="potLabel">£180 First Prize</span></div>
 </header>
 
+<div id="homeClock"></div>
 <section id="login" class="card hidden">
 <div id="playerChoices"></div>
 <input id="adminCode" class="hidden" type="password" aria-label="Admin code">
@@ -559,9 +560,25 @@ function gwMarkers(t){let mode=null;return String(t||"").split("\n").map(l=>{
  if(mode&&!/^[🔴🟢]/u.test(l)) return (mode==="r"?"🔴 ":"🟢 ")+l;
  return l}).join("\n")}
 function gwWording(t){return gwMarkers(String(t||"").replace(/^Round (\d+) /,"Game Week $1 ").replace(/No eliminations this round!/g,"No eliminations this game week!"))}
+let homeTimer=null;
+function renderHomeClock(st){
+ clearInterval(homeTimer);
+ const el=$("homeClock");
+ if(!st?.lock?.iso||st.winner){el.innerHTML="";return}
+ const when=new Date(st.lock.iso), tile=(n,l)=>`<div class="countdown-tile"><div class="countdown-num">${String(n).padStart(2,"0")}</div><div class="countdown-label">${l}</div></div>`;
+ const day=when.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/London"}), time=when.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"});
+ const paint=()=>{
+   const c=countdownParts(when.getTime()-nowMs());
+   if(!c){clearInterval(homeTimer);el.innerHTML=`<div class="card" style="text-align:center"><strong style="color:#c8f56a;font-size:17px">Game Week ${st.round} picks are locked</strong><div class="small muted" style="margin-top:4px">Log in to see everyone's picks.</div></div>`;return}
+   el.innerHTML=`<div class="card" style="text-align:center"><div style="font-weight:700;margin-bottom:12px">Game Week ${st.round} deadline</div><div class="countdown-tiles">${tile(c.d,"days")}${tile(c.h,"hrs")}${tile(c.m,"min")}${tile(c.s,"sec")}</div><div class="small muted" style="margin-top:12px">${day}, ${time} UK time</div></div>`;
+ };
+ paint(); if(countdownParts(when.getTime()-nowMs())) homeTimer=setInterval(paint,1000);
+}
 async function renderLogin(){
  try{
    const loginState=await api("GET",null,null);
+   if($("login").classList.contains("hidden")) return;
+   renderHomeClock(loginState);
    $("potLabel").textContent="£"+(typeof loginState.pot==="number"?loginState.pot:180)+" First Prize";
    const aliveNames=loginState.players.filter(p=>p.alive).map(p=>p.name);
    $("playerChoices").classList.toggle("all-picked",aliveNames.length>0&&aliveNames.every(n=>loginState.picked.includes(n)));
@@ -598,7 +615,7 @@ async function enterAs(name,admin){
    if(admin){isAdmin=true;me="ADMIN"}
    else{me=name;isAdmin=false}
    $("pickMsg").textContent="";
-   $("login").classList.add("hidden");$("app").classList.remove("hidden");
+   clearInterval(homeTimer);$("homeClock").innerHTML="";$("login").classList.add("hidden");$("app").classList.remove("hidden");
    $("adminView").classList.toggle("hidden",!isAdmin);
    $("playerView").classList.toggle("hidden",isAdmin);
    render();
