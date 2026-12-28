@@ -121,6 +121,14 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 
 <div id="newGameArea"></div>
 <button type="button" id="shareStandingsBtn" class="secondary" style="margin-bottom:15px">Send Standings to WhatsApp</button>
+<button type="button" id="remindBtn" class="secondary" style="margin-bottom:15px">Send pick reminder to WhatsApp</button>
+<div class="card" style="margin:0 0 15px;padding:16px">
+<h2 style="font-size:18px;margin-bottom:8px">Reminder alerts</h2>
+<p class="muted small">Get an alert on this phone 4 hours before the deadline if anyone still has to pick.</p>
+<button type="button" id="alertsBtn" class="secondary" style="margin-top:10px">Turn on reminder alerts</button>
+<button type="button" id="alertsTestBtn" class="secondary hidden" style="margin-top:10px">Send a test alert</button>
+<p id="alertsMsg" class="muted small" aria-live="polite" style="margin-top:10px"></p>
+</div>
 <button type="button" id="resetTeamsBtn" class="secondary" style="margin-bottom:15px">Reset team selections so all 20 teams are available again</button>
 <button type="button" id="setRoundBtn" class="secondary" style="margin-bottom:15px">Set Game Week number</button>
 <button type="button" id="setPotBtn" class="secondary" style="margin-bottom:15px">Set pot amount</button>
@@ -214,6 +222,13 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 </ul>
 <p class="muted"><strong>Example:</strong> Week 1 you pick Arsenal and they win; Week 2 you must select another team, such as Liverpool. HOWEVER, if everybody picks Arsenal in week 1 and they lose, everybody is eliminated and a rollover occurs.</p>
 <button id="rulesClose" type="button" style="margin-top:8px">Close</button>
+</div>
+</div>
+<div id="remindOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="remindTitle">
+<div class="modal-card" style="width:100%;max-width:440px;max-height:92vh;overflow-y:auto">
+<h2 id="remindTitle">Reminder</h2>
+<div id="remindBody"></div>
+<button type="button" id="remindClose" class="secondary" style="margin-top:10px">Close</button>
 </div>
 </div>
 <div id="modalOverlay" class="modal-overlay hidden">
@@ -612,7 +627,7 @@ async function handlePlayerLogin(name){
 }
 async function enterAs(name,admin){
  try{
-   if(admin){isAdmin=true;me="ADMIN"}
+   if(admin){refreshAlerts();isAdmin=true;me="ADMIN"}
    else{me=name;isAdmin=false}
    $("pickMsg").textContent="";
    clearInterval(homeTimer);$("homeClock").innerHTML="";$("login").classList.add("hidden");$("app").classList.remove("hidden");
@@ -1013,6 +1028,79 @@ $("homeButton").addEventListener("click",()=>{
  me=null;isAdmin=false;cred=null;state=null;clearInterval(countdownTimer);
  $("app").classList.add("hidden");$("login").classList.remove("hidden");
  $("loginMsg").textContent="";renderLogin();window.scrollTo({top:0,behavior:"smooth"});
+});
+// ---------- Pick reminder ----------
+function timeLeftText(ms){
+ const m=Math.max(1,Math.round(ms/60000));
+ const n=(x,w)=>`${x} ${w}${x===1?"":"s"}`;
+ if(m<60) return n(m,"minute");
+ const h=Math.round(m/60);
+ if(h<24) return n(h,"hour");
+ return n(Math.floor(h/24),"day")+(h%24?" "+n(h%24,"hour"):"");
+}
+// Uses only what the home page already shows: who has picked, never which team.
+async function openReminder(){
+ const box=$("remindBody"); box.textContent="Checking who still has to pick…";
+ $("remindOverlay").classList.remove("hidden");
+ try{
+   const st=await api("GET",null,null);
+   $("remindTitle").textContent=`Game Week ${st.round} reminder`;
+   const left=st.lock?.iso?new Date(st.lock.iso).getTime()-nowMs():0;
+   const missing=st.players.filter(p=>p.alive&&!st.picked.includes(p.name)).map(p=>p.name).sort();
+   if(st.winner||!st.lock?.iso){box.textContent="No deadline is set, so there's nothing to remind people about.";return}
+   if(left<=0){box.textContent="The deadline has passed. Picks are locked.";return}
+   if(!missing.length){box.textContent="Everyone has picked, so no reminder is needed.";return}
+   const when=new Date(st.lock.iso), tz={timeZone:"Europe/London"};
+   const day=when.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",...tz}), time=when.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",...tz});
+   const text=`⏰ *Last Twat Standing: Game Week ${st.round}*\n\nAbout ${timeLeftText(left)} left! Picks close ${day} at ${time} UK time.\n\nStill to pick:\n${missing.map(n=>"• "+n).join("\n")}\n\nIf you miss it, you get your first available team alphabetically.\n\nhttps://lasttwatstanding.vercel.app/`;
+   box.innerHTML=`<div class="notice" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5">${esc(text)}</div><a href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="display:block;margin-top:12px"><button type="button">Send to WhatsApp</button></a>`;
+ }catch(e){box.textContent=e.message}
+}
+$("remindBtn").addEventListener("click",openReminder);
+$("remindClose").addEventListener("click",()=>{$("remindOverlay").classList.add("hidden");if(location.hash==="#remind") history.replaceState(null,"",location.pathname)});
+window.addEventListener("hashchange",()=>{if(location.hash==="#remind") openReminder()});
+if(location.hash==="#remind") openReminder();
+
+// ---------- Reminder alerts (administrator's phone) ----------
+const alertsSupported="serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+async function remindApi(body){
+ let r; try{r=await fetch(`${SUPABASE_URL}/functions/v1/lts-remind`,{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify({...body,auth:cred})})}catch{throw new Error("Could not reach the alert server. Check your connection and try again.")}
+ const j=await r.json().catch(()=>null);
+ if(!r.ok) throw new Error(j?.error||"The alert server had a problem. Please try again.");
+ return j;
+}
+async function currentAlertSub(){const reg=await navigator.serviceWorker.getRegistration("/");return reg?await reg.pushManager.getSubscription():null}
+async function refreshAlerts(){
+ if(!alertsSupported){$("alertsBtn").classList.add("hidden");$("alertsMsg").textContent="This browser can't show alerts. Open the site in Chrome instead.";return}
+ const on=Notification.permission==="granted"&&!!await currentAlertSub().catch(()=>null);
+ $("alertsBtn").textContent=on?"Turn off reminder alerts":"Turn on reminder alerts";
+ $("alertsBtn").dataset.on=on?"1":"";
+ $("alertsTestBtn").classList.toggle("hidden",!on);
+}
+$("alertsBtn").addEventListener("click",async()=>{
+ const btn=$("alertsBtn"),msg=$("alertsMsg"); btn.disabled=true;
+ try{
+   if(btn.dataset.on){
+     const sub=await currentAlertSub();
+     if(sub){await remindApi({action:"off",sub:sub.toJSON()});await sub.unsubscribe()}
+     msg.textContent="Alerts are off on this phone.";
+   } else {
+     msg.textContent="Turning on…";
+     if(await Notification.requestPermission()!=="granted") throw new Error("Notifications are blocked for this site. Allow them in your browser's site settings, then try again.");
+     await navigator.serviceWorker.register("/sw.js");
+     const reg=await navigator.serviceWorker.ready;
+     const {key}=await remindApi({action:"key"});
+     const raw=Uint8Array.from(atob(key.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+     const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:raw});
+     try{await remindApi({action:"on",sub:sub.toJSON()})}catch(e){await sub.unsubscribe().catch(()=>{});throw e}
+     msg.textContent="Alerts are on. A test alert is on its way to this phone.";
+   }
+ }catch(e){msg.textContent=e.message}
+ btn.disabled=false; refreshAlerts();
+});
+$("alertsTestBtn").addEventListener("click",async()=>{
+ const msg=$("alertsMsg");
+ try{const sub=await currentAlertSub();if(!sub) throw new Error("Turn alerts on first.");await remindApi({action:"test",sub:sub.toJSON()});msg.textContent="Test alert sent."}catch(e){msg.textContent=e.message}
 });
 $("login").classList.remove("hidden");
 renderLogin();
