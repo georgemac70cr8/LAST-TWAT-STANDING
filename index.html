@@ -71,7 +71,7 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <button id="rulesButton" class="home-button rules-button" type="button">Rules</button>
 <button id="depositButton" class="home-button deposit-button" type="button">DEPOSIT £</button>
 <h1><span class="w1">LAST</span> <span class="w2">TWAT</span> <span class="w3">STANDING</span></h1>
-<div class="muted">£20 entry · <span id="potLabel">£180 First Prize</span></div>
+<div class="muted">£20 entry<span id="potLabel"></span></div>
 </header>
 
 <div id="homeClock"></div>
@@ -87,7 +87,7 @@ h1 .w1{color:#ff9f43}h1 .w2{color:#ff6b9d}h1 .w3{color:#c77dff}
 <div class="grid">
 <div><div class="muted">Game Week</div><strong id="round">3</strong></div>
 <div><div class="muted">Players alive</div><strong id="alive">5</strong></div>
-<div><div class="muted">First Prize</div><strong id="pot">£180</strong></div>
+<div><div class="muted">First Prize</div><strong id="pot"></strong></div>
 <div><div class="muted">Game status</div><strong id="gameStatus">OPEN</strong></div>
 </div>
 </div>
@@ -595,7 +595,7 @@ async function renderLogin(){
    const loginState=await api("GET",null,null);
    if($("login").classList.contains("hidden")) return;
    renderHomeClock(loginState);
-   $("potLabel").textContent="£"+(typeof loginState.pot==="number"?loginState.pot:180)+" First Prize";
+   $("potLabel").textContent=" · £"+(typeof loginState.pot==="number"?loginState.pot:180)+" First Prize";
    const aliveNames=loginState.players.filter(p=>p.alive).map(p=>p.name);
    $("playerChoices").classList.toggle("all-picked",aliveNames.length>0&&aliveNames.every(n=>loginState.picked.includes(n)));
    $("playerChoices").innerHTML=[...loginState.players].sort((a,b)=>a.name.localeCompare(b.name)).map(player=>{
@@ -643,7 +643,7 @@ function render(){
  $("round").textContent=state.round;
  $("alive").textContent=state.players.filter(p=>p.alive).length;
  $("pot").textContent="£"+(typeof state.pot==="number"?state.pot:180);
- $("potLabel").textContent="£"+(typeof state.pot==="number"?state.pot:180)+" First Prize";
+ $("potLabel").textContent=" · £"+(typeof state.pot==="number"?state.pot:180)+" First Prize";
  $("gameStatus").textContent=state.winner?"FINISHED":"OPEN";
  renderLockCountdown();
  loadFixtures();
@@ -686,20 +686,16 @@ function render(){
  renderHistory();
 }
 async function startNextGameFlow(){
-     const suggested=state.players.length*20;
-     const entered=await customPrompt(`Enter the pot for the new game in £. ${state.players.length} players × £20 = £${suggested}.`,{validate:v=>String(v).trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0?null:"Enter a valid, non-negative number."});
-     if(entered===null) return;
-     const pot=Number(entered);
      const nextMd=await fetchNextUpcomingMatchday();
      const dflt=nextMd?nextMd.matchday:state.round+1;
      const rEntered=await customPrompt(`Which round/match week is this new game starting in? Next upcoming match week is ${dflt}. Type that number to confirm, or another one.`,{validate:v=>{const n=Number(v);return Number.isInteger(n)&&n>state.round&&n<=38?null:`Enter a number from ${state.round+1} to 38.`}});
      if(rEntered===null) return;
      const newRound=Number(rEntered);
-     if(!confirm(`Start round ${newRound} with all ${state.players.length} players alive and a pot of £${pot}?`)) return;
+     if(!confirm(`Start round ${newRound} with all ${state.players.length} players alive? The first prize starts at £0 and goes up by £20 with each pick.`)) return;
      try{
-       state=await api("POST",{action:"startNewGame",pot,round:newRound});
+       state=await api("POST",{action:"startNewGame",round:newRound});
        $("lockMatchday").value=state.round;
-       $("adminMsg").textContent=`New game started: round ${state.round}, pot £${state.pot}.`;
+       $("adminMsg").textContent=`New game started: round ${state.round}. The first prize goes up by £20 with each pick.`;
        render();
        const next=await fetchNextUpcomingMatchday();
        if(next&&confirm(`Set the pick deadline now? Next upcoming match week is ${next.matchday}, first kickoff ${fmtKickoff(next.kickoff)}.`)){
@@ -712,7 +708,7 @@ async function startNextGameFlow(){
 function renderAdmin(){
  const active=state.players.filter(p=>p.alive).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
  if(state.winner){
-   $("newGameArea").innerHTML=`<div class="notice" style="margin-bottom:15px"><strong>${esc(state.winner)}</strong> won the game (round ${state.round}). Start the next game to reinstate everyone, set a new pot and open the next round.<br><button type="button" id="startNewGameBtn" style="margin-top:8px">Start next game</button></div>`;
+   $("newGameArea").innerHTML=`<div class="notice" style="margin-bottom:15px"><strong>${esc(state.winner)}</strong> won the game (round ${state.round}). Start the next game to reinstate everyone and open the next round.<br><button type="button" id="startNewGameBtn" style="margin-top:8px">Start next game</button></div>`;
    $("startNewGameBtn").addEventListener("click",startNextGameFlow);
  } else $("newGameArea").innerHTML="";
  $("adminResults").innerHTML=active.map(p=>`<div class="pick-row"><div><strong>${esc(p.name)} ${flagFor(p.name)}</strong><br><span class="small muted">${isLocked()?esc(state.currentPicks?.[p.name]||"NO PICK")+((state.autoAssigned?.round===state.round&&state.autoAssigned.players.includes(p.name))?" (auto-assigned)":""):"<i>Hidden until the clock ends</i>"}</span><br><button type="button" class="secondary set-pick-btn" data-setpick="${esc(p.name)}" style="min-height:32px;padding:4px 10px;font-size:12px;margin-top:4px;width:auto">${state.picked.includes(p.name)?"Change pick":"Set pick"}</button></div><select data-player="${esc(p.name)}"><option value="win">Win — survive</option><option value="draw">Draw — eliminate</option><option value="loss">Loss — eliminate</option></select></div>`).join("")||"<div class='notice'>No active players.</div>";
@@ -949,7 +945,7 @@ $("setRoundBtn").addEventListener("click",async()=>{
  }catch(e){$("adminMsg").textContent=e.message}
 });
 $("setPotBtn").addEventListener("click",async()=>{
- const entered=await customPrompt(`Enter the new pot amount in £. Current pot is £${typeof state.pot==="number"?state.pot:180}.`,{validate:v=>Number.isFinite(Number(v))&&Number(v)>=0?null:"Enter a valid, non-negative number."});
+ const entered=await customPrompt(`Enter the new pot amount in £. Current pot is £${typeof state.pot==="number"?state.pot:180}.${state.autoPot?.round===state.round?" It updates itself this week: £20 for each player who has picked. If you change it, new picks still add £20 on top.":""}`,{validate:v=>Number.isFinite(Number(v))&&Number(v)>=0?null:"Enter a valid, non-negative number."});
  if(entered===null) return;
  try{state=await api("POST",{action:"setPot",amount:Number(entered)});$("adminMsg").textContent=`Pot set to £${state.pot}.`;render()}catch(e){$("adminMsg").textContent=e.message}
 });
@@ -1012,16 +1008,10 @@ $("shareStandingsBtn").addEventListener("click",()=>{
 $("resolve").addEventListener("click",async()=>{
  const results={};document.querySelectorAll("#adminResults select").forEach(s=>results[s.dataset.player]=s.value);
  const willWipeOut=Object.keys(results).length>0&&Object.values(results).every(r=>r!=="win");
- let topUp=0;
- if(willWipeOut){
-   const entered=await customPrompt("Everyone would be eliminated this round — no single winner. Enter the £amount to top up the pot (the current pot rolls over on top of this):");
-   if(entered===null) return;
-   topUp=Number(entered);
-   if(!Number.isFinite(topUp)||topUp<0){$("adminMsg").textContent="Enter a valid top-up amount.";return}
- }
+ if(willWipeOut&&!confirm(`Everyone would be eliminated, so there's no single winner. All players come back in and the £${state.pot} pot rolls over, going up by £20 with each new pick. Save these results?`)) return;
  try{
-   state=await api("POST",{action:"resolve",results,topUp});
-   $("adminMsg").textContent=state.winner?`🏆 ${state.winner} wins £${state.pot}.`:willWipeOut?`Everyone was eliminated — all players reinstated, pot rolled over to £${state.pot}. Round ${state.round} is now open.`:`Round resolved. Round ${state.round} is now open.`;
+   state=await api("POST",{action:"resolve",results});
+   $("adminMsg").textContent=state.winner?`🏆 ${state.winner} wins £${state.pot}.`:willWipeOut?`Everyone was eliminated — all players reinstated, £${state.pot} rolls over, plus £20 with each new pick. Round ${state.round} is now open.`:`Round resolved. Round ${state.round} is now open.`;
    render();
  }catch(e){$("adminMsg").textContent=e.message}
 });
