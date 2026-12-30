@@ -1003,7 +1003,9 @@ $("resetPinBtn").addEventListener("click",async()=>{
 $("shareStandingsBtn").addEventListener("click",()=>{
  const alive=state.players.filter(p=>p.alive).map(p=>p.name).sort();
  const eliminated=state.players.filter(p=>!p.alive).map(p=>p.name).sort();
- let text=`Current standings — Game Week ${state.round}:\n\n`;
+ // Standings reflect the last completed game week, not the upcoming one.
+ const week=state.history?.length?Math.max(...state.history.map(h=>h.round)):state.round;
+ let text=`Current standings — Game Week ${week}:\n\n`;
  text+=`STILL ALIVE:\n${alive.map(n=>"🟢 "+n).join("\n")||"None"}\n\n`;
  text+=`ELIMINATED:\n${eliminated.map(n=>"🔴 "+n).join("\n")||"None yet"}`;
  text+=`\n\nhttps://lasttwatstanding.vercel.app/`;
